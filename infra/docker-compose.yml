@@ -1,4 +1,56 @@
+x-kafka-service: &kafka-service
+  depends_on:
+    config-server:
+      condition: service_healthy
+    discovery-server:
+      condition: service_started
+    kafka-init:
+      condition: service_completed_successfully
+  environment: &kafka-service-env
+    CONFIG_SERVER_URL: http://config-server:8888
+    EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://discovery-server:8761/eureka/
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
 services:
+  kafka:
+    image: apache/kafka:4.0.0
+    container_name: kafka
+    ports:
+      - "9092:9094"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,EXTERNAL://:9094,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+
+  kafka-init:
+    image: apache/kafka:4.0.0
+    entrypoint: ["/bin/sh", "-ec", "tr -d '\\r' < /opt/ticketflow/kafka-init.sh | /bin/sh"]
+    volumes:
+      - ./kafka-init.sh:/opt/ticketflow/kafka-init.sh:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+
   config-server:
     build:
       context: ..
@@ -7,16 +59,16 @@ services:
     ports:
       - "8888:8888"
     environment:
-      # Serve the live config-repo/ folder (mounted below): edit a file, no rebuild needed
-      CONFIG_REPO: file:/config-repo/
+      SPRING_PROFILES_ACTIVE: ${CONFIG_SERVER_PROFILE:-native}
+      SPRING_CLOUD_CONFIG_SERVER_NATIVE_SEARCH_LOCATIONS: file:/config-local/
+      CONFIG_GIT_URI: ${CONFIG_GIT_URI:-https://github.com/Yahia-profil/ticketflow-config.git}
     volumes:
-      - ../config-repo:/config-repo:ro
+      - ./config:/config-local:ro
     healthcheck:
-      # The JRE image has no curl: a plain TCP check on the port is enough
-      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/8888'"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8888"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
 
   discovery-server:
     build:
@@ -34,30 +86,67 @@ services:
     ports:
       - "8081:8081"
     environment:
-      # Inside the Compose network, Eureka is reached by its service name, never by localhost
-      EUREKA_URL: http://discovery-server:8761/eureka/
       CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://discovery-server:8761/eureka/
     depends_on:
-      discovery-server:
-        condition: service_started
       config-server:
         condition: service_healthy
+      discovery-server:
+        condition: service_started
 
   event-service:
     build:
       context: ..
       dockerfile: services/event-service/Dockerfile
     container_name: event-service
+    volumes:
+      - event-data:/data
     ports:
-      - "8082:8082"
+      - "127.0.0.1:8082:8082"
     environment:
-      EUREKA_URL: http://discovery-server:8761/eureka/
+      SPRING_DATASOURCE_URL: jdbc:h2:file:/data/ticketflow
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_KAFKA_PRODUCER_KEY_SERIALIZER: org.apache.kafka.common.serialization.StringSerializer
+      SPRING_KAFKA_PRODUCER_VALUE_SERIALIZER: org.apache.kafka.common.serialization.StringSerializer
+      TICKETFLOW_CAPACITY_PUBLISHER_ENABLED: "true"
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
       CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://discovery-server:8761/eureka/
     depends_on:
-      discovery-server:
-        condition: service_started
       config-server:
         condition: service_healthy
+      discovery-server:
+        condition: service_started
+
+  booking-service:
+    build:
+      context: ..
+      dockerfile: services/booking-service/Dockerfile
+    container_name: booking-service
+    volumes:
+      - booking-data:/data
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:h2:file:/data/ticketflow
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://discovery-server:8761/eureka/
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      PAYMENT_MODE: ${PAYMENT_MODE:-local}
+      PRICING_REDEMPTION_TOKEN: ${PRICING_REDEMPTION_TOKEN:-}
+      TICKETFLOW_BOOKING_HOLD_DURATION: ${BOOKING_HOLD_DURATION:-PT15M}
+      TICKETFLOW_BOOKING_SWEEP_INTERVAL: ${BOOKING_SWEEP_INTERVAL:-60000}
+      TICKETFLOW_BOOKING_PUBLISHER_ENABLED: ${BOOKING_EVENTS_ENABLED:-false}
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_started
+      event-service:
+        condition: service_started
+      kafka-init:
+        condition: service_completed_successfully
 
   api-gateway:
     build:
@@ -65,13 +154,196 @@ services:
       dockerfile: services/api-gateway/Dockerfile
     container_name: api-gateway
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
-      # No more static URL: the gateway finds customer-service through Eureka (lb://)
-      EUREKA_URL: http://discovery-server:8761/eureka/
       CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://discovery-server:8761/eureka/
+      TICKETFLOW_GATEWAY_DEMO_ROUTES_ENABLED: ${GATEWAY_DEMO_ROUTES_ENABLED:-false}
+      TICKETFLOW_ADMISSION_PROFILE: ${ADMISSION_PROFILE:-}
     depends_on:
-      discovery-server:
-        condition: service_started
       config-server:
         condition: service_healthy
+      discovery-server:
+        condition: service_started
+      customer-service:
+        condition: service_started
+      event-service:
+        condition: service_started
+      booking-service:
+        condition: service_started
+
+  payment-service:
+    profiles: [full]
+    <<: *kafka-service
+    build:
+      context: ..
+      dockerfile: services/payment-service/Dockerfile
+    volumes:
+      - payment-data:/data
+    environment:
+      <<: *kafka-service-env
+      SERVER_PORT: 8084
+      SPRING_DATASOURCE_URL: jdbc:h2:file:/data/ticketflow
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+    ports:
+      - "127.0.0.1:8084:8084"
+
+  audit-service:
+    profiles: [full]
+    <<: *kafka-service
+    build:
+      context: ..
+      dockerfile: services/audit-service/Dockerfile
+    volumes:
+      - audit-data:/data
+    environment:
+      <<: *kafka-service-env
+      SERVER_PORT: 8092
+      SPRING_DATASOURCE_URL: jdbc:h2:file:/data/ticketflow
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+    ports:
+      - "127.0.0.1:8092:8092"
+
+  notification-service:
+    profiles: [full, stubs]
+    <<: *kafka-service
+    build:
+      context: ..
+      dockerfile: services/notification-service/Dockerfile
+    environment:
+      <<: *kafka-service-env
+      SERVER_PORT: 8085
+      SPRING_DATASOURCE_URL: jdbc:h2:file:/data/ticketflow
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+    volumes:
+      - notification-data:/data
+
+  ticket-service:
+    profiles: [admission]
+    <<: *kafka-service
+    volumes:
+      - ticket-data:/data
+    build:
+      context: ..
+      dockerfile: services/ticket-service/Dockerfile
+    environment:
+      <<: *kafka-service-env
+      SERVER_PORT: 8086
+      SPRING_PROFILES_ACTIVE: ${ADMISSION_PROFILE:-}
+      TICKETFLOW_AUTH_ISSUER_URI: ${TICKETFLOW_AUTH_ISSUER_URI:-}
+      TICKETFLOW_AUTH_AUDIENCE: ${TICKETFLOW_AUTH_AUDIENCE:-}
+      TICKET_HMAC_SECRET: ${TICKET_HMAC_SECRET:-}
+
+  checkin-service:
+    profiles: [admission]
+    <<: *kafka-service
+    volumes:
+      - checkin-data:/data
+    build:
+      context: ..
+      dockerfile: services/checkin-service/Dockerfile
+    environment:
+      <<: *kafka-service-env
+      SERVER_PORT: 8087
+      SPRING_PROFILES_ACTIVE: ${ADMISSION_PROFILE:-}
+      TICKETFLOW_AUTH_ISSUER_URI: ${TICKETFLOW_AUTH_ISSUER_URI:-}
+      TICKETFLOW_AUTH_AUDIENCE: ${TICKETFLOW_AUTH_AUDIENCE:-}
+      TICKET_HMAC_SECRET: ${TICKET_HMAC_SECRET:-}
+      TICKETFLOW_INSTANCE_ID: compose
+
+  invoice-service:
+    profiles: [full, stubs]
+    <<: *kafka-service
+    build:
+      context: ..
+      dockerfile: services/invoice-service/Dockerfile
+    environment:
+      <<: *kafka-service-env
+      SERVER_PORT: 8088
+      SPRING_DATASOURCE_URL: jdbc:h2:file:/data/ticketflow
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+    volumes:
+      - invoice-data:/data
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8088; printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3; read -r status <&3; [[ \"$$status\" == *' 200 '* ]]"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+
+  waitlist-service:
+    profiles: [full, stubs]
+    <<: *kafka-service
+    build:
+      context: ..
+      dockerfile: services/waitlist-service/Dockerfile
+    environment:
+      <<: *kafka-service-env
+      SERVER_PORT: 8089
+      SPRING_DATASOURCE_URL: jdbc:h2:file:/data/ticketflow
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+    volumes:
+      - waitlist-data:/data
+
+  pricing-service:
+    profiles: [full, stubs]
+    <<: *kafka-service
+    volumes:
+      - pricing-data:/data
+    build:
+      context: ..
+      dockerfile: services/pricing-service/Dockerfile
+    environment:
+      <<: *kafka-service-env
+      SERVER_PORT: 8090
+      PRICING_ADMIN_TOKEN: ${PRICING_ADMIN_TOKEN:-}
+      SPRING_DATASOURCE_URL: jdbc:h2:file:/data/ticketflow
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      PRICING_REDEMPTION_TOKEN: ${PRICING_REDEMPTION_TOKEN:-}
+
+  reporting-service:
+    profiles: [full, stubs]
+    <<: *kafka-service
+    build:
+      context: ..
+      dockerfile: services/reporting-service/Dockerfile
+    environment:
+      <<: *kafka-service-env
+      SERVER_PORT: 8091
+      SPRING_DATASOURCE_URL: jdbc:h2:file:/data/ticketflow
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+    volumes:
+      - reporting-data:/data
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8091; printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3; read -r status <&3; [[ \"$$status\" == *' 200 '* ]]"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+
+  ai-assistant-service:
+    profiles: [full, stubs]
+    <<: *kafka-service
+    build:
+      context: ..
+      dockerfile: services/ai-assistant-service/Dockerfile
+    environment:
+      <<: *kafka-service-env
+      SERVER_PORT: 8093
+      ASSISTANT_ENABLED: ${ASSISTANT_ENABLED:-false}
+      ASSISTANT_BOOKING_LOOKUP_ENABLED: ${ASSISTANT_BOOKING_LOOKUP_ENABLED:-false}
+      ASSISTANT_AUTH_ISSUER_URI: ${ASSISTANT_AUTH_ISSUER_URI:-}
+      ASSISTANT_AUTH_AUDIENCE: ${ASSISTANT_AUTH_AUDIENCE:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+
+volumes:
+  invoice-data:
+  reporting-data:
+  notification-data:
+  waitlist-data:
+  kafka-data:
+  event-data:
+  booking-data:
+  payment-data:
+  audit-data:
+  pricing-data:
+  ticket-data:
+  checkin-data:

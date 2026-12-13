@@ -1,47 +1,43 @@
 # discovery-server
 
-> Service registry: every microservice registers here and finds the others by name.
+> The service registry: every microservice announces itself here, and clients look each other up by logical name.
 
 ## Concept illustrated
-Service discovery with Netflix Eureka. Instead of hard-coding `http://localhost:8081`
-(step-02), a service asks the registry where `customer-service` currently runs.
-If you start a second instance, it registers itself and the callers see it
-automatically.
+Netflix **Eureka** as a service registry. Two roles coexist in the same jar:
+
+- **Eureka Server** (this module) keeps the catalogue of live instances and serves it over REST on `/eureka/apps`.
+- **Eureka Client** (the starter added to `customer-service` and `api-gateway`) registers on startup, sends heartbeats every ~30 s, and periodically fetches the registry.
+
+Services never call Eureka for business traffic — the registry is a **control plane** only. Data still flows directly from the gateway to the chosen instance.
 
 ## Overview
-- **Port:** 8761
-- **Depends on:** nothing
-- **Key URLs:** `/` (dashboard), `/eureka/apps` (registry content), `/actuator/health`
-
-How it works:
-1. A client starts and **registers** (name, host, port) with the server.
-2. It sends a **heartbeat** every 30 s to say "I am alive".
-3. Clients **fetch the registry** and cache it locally (refresh every 30 s).
-4. If heartbeats stop, the server removes the instance after a delay.
+- **Port:** 8761 (the conventional Eureka port)
+- **Standalone configuration:** `register-with-eureka: false` and `fetch-registry: false` stop the server from registering with itself.
 
 ## Run locally
+From the repository root:
+
     ./mvnw -pl services/discovery-server spring-boot:run
 
-Open http://localhost:8761: the list of instances is empty until a client registers.
+Open the dashboard: <http://localhost:8761>
+Inspect the REST endpoint:
+
+    curl -i -H 'Accept: application/json' http://localhost:8761/eureka/apps
 
 ## Run with Docker
-    docker compose -f infra/docker-compose.yml up --build discovery-server
+    docker compose -f infra/docker-compose.yml up --build
 
-## Run the tests
-    ./mvnw -pl services/discovery-server test
+Inside the Compose network the clients point to `http://discovery-server:8761/eureka/` through the `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE` environment variable.
 
-## Exercise
-1. Start the server, then `customer-service` and `api-gateway`. Refresh the
-   dashboard: which instances appear, and under which names?
-2. Stop `customer-service` with Ctrl+C. How long before it disappears from the
-   dashboard? Why is it not instant?
-3. Set `register-with-eureka: true` on the server and restart. What changes, and
-   why is it unnecessary for a standalone registry?
+## How the other services connect
+Both `customer-service` and `api-gateway` declare:
+
+    eureka.client.service-url.defaultZone=http://localhost:8761/eureka/
+
+`spring.application.name` becomes the logical service id used in `lb://customer-service` URIs.
 
 ## Common pitfalls
-- Forgetting `register-with-eureka: false` and `fetch-registry: false` on the
-  server produces noisy "connection refused" errors at startup.
-- The red "EMERGENCY! EUREKA MAY BE INCORRECTLY CLAIMING INSTANCES ARE UP"
-  banner is Eureka's self-preservation mode: normal in development.
-- The registry is eventually consistent: a new instance can take up to ~30 s
-  to be visible to the gateway.
+- **Forgot `register-with-eureka: false`**: the server tries to register with itself and logs noisy warnings.
+- **Wrong `defaultZone` inside Docker**: `localhost` is the container itself; use the Compose service name.
+- **Dashboard empty right after startup**: heartbeats and registry fetch are asynchronous; wait a few seconds.
+- **Port conflict**: 8761 is the default — make sure nothing else uses it.

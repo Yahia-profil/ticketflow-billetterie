@@ -1,11 +1,12 @@
 package com.ticketflow.eventservice.entities;
 
 /**
- * Life cycle of an event: DRAFT -> PUBLISHED -> CLOSED.
- * Only PUBLISHED events are listed to the public.
+ * Publication lifecycle of an event (FR-004).
+ * A draft is never exposed by the public catalogue.
  */
 public enum EventStatus {
     DRAFT,
     PUBLISHED,
-    CLOSED
+    CLOSED,
+    ARCHIVED
 }

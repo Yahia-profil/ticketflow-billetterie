@@ -1,9 +1,10 @@
-server:
-  port: 8080
-
 spring:
   application:
     name: api-gateway
   config:
-    # Central configuration (step-05). "optional:" = start anyway if the Config Server is down.
-    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+    import: "configserver:${CONFIG_SERVER_URL:http://localhost:8888}"
+  cloud:
+    config:
+      label: main
+    refresh:
+      never-refreshable: com.zaxxer.hikari.HikariDataSource,org.springframework.cloud.netflix.eureka.EurekaInstanceConfigBean,org.springframework.cloud.netflix.eureka.EurekaClientConfigBean

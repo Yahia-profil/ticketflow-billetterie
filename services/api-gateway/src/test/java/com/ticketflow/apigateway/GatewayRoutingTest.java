@@ -22,15 +22,26 @@ import org.springframework.test.context.DynamicPropertySource;
 
 /**
  * Starts the gateway on a random port and a tiny stub HTTP server standing in for
- * customer-service, so the routing can be tested without running the real service.
- *
- * <p>Eureka is disabled: the discovery locator builds the route /customer-service/** from
- * the services known to the in-memory SimpleDiscoveryClient (declared below) instead of
- * the real Eureka server.
+ * customer-service, so the routing can be tested without running Eureka or the real service.
+ * <p>
+ * Eureka is disabled and the in-memory SimpleDiscoveryClient declares the stub as the
+ * only instance of "customer-service", so the {@code lb://} URI resolves without a registry.
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "eureka.client.enabled=false")
+        properties = {
+            "spring.config.import=optional:configserver:http://localhost:8888",
+            "spring.cloud.config.enabled=false",
+            "eureka.client.enabled=false",
+            "server.port=0",
+            "ticketflow.admission.profile=secured",
+            "management.endpoints.web.exposure.include=health,info,gateway",
+            "management.endpoint.gateway.access=read_only",
+            "spring.cloud.gateway.server.webflux.routes[0].id=customer-service",
+            "spring.cloud.gateway.server.webflux.routes[0].uri=${test.backend.url}",
+            "spring.cloud.gateway.server.webflux.routes[0].predicates[0]=Path=/api/customers/**",
+            "spring.cloud.gateway.server.webflux.routes[0].filters[0]=AddResponseHeader=X-Served-By, api-gateway"
+        })
 class GatewayRoutingTest {
 
     private static final AtomicReference<String> lastBackendPath = new AtomicReference<>();
@@ -57,8 +68,12 @@ class GatewayRoutingTest {
 
     @DynamicPropertySource
     static void backendUrl(DynamicPropertyRegistry registry) {
-        // Declares the stub as the one and only instance of "customer-service"
+        registry.add("test.backend.url", () -> "http://127.0.0.1:" + backend.getAddress().getPort());
         registry.add("spring.cloud.discovery.client.simple.instances.customer-service[0].uri",
+                () -> "http://127.0.0.1:" + backend.getAddress().getPort());
+        registry.add("spring.cloud.discovery.client.simple.instances.ticket-service[0].uri",
+                () -> "http://127.0.0.1:" + backend.getAddress().getPort());
+        registry.add("spring.cloud.discovery.client.simple.instances.checkin-service[0].uri",
                 () -> "http://127.0.0.1:" + backend.getAddress().getPort());
     }
 
@@ -80,8 +95,17 @@ class GatewayRoutingTest {
     }
 
     @Test
+    void secureAdmissionRoutesStartAndForwardOnlyBusinessPaths() throws Exception {
+        assertThat(get("/api/tickets/7").statusCode()).isEqualTo(200);
+        assertThat(lastBackendPath.get()).isEqualTo("/api/tickets/7");
+        assertThat(get("/api/checkins?eventId=1").statusCode()).isEqualTo(200);
+        assertThat(lastBackendPath.get()).isEqualTo("/api/checkins");
+        assertThat(get("/dev/booking-confirmed").statusCode()).isEqualTo(404);
+    }
+
+    @Test
     void forwardsCustomerRequestsToTheBackend() throws Exception {
-        HttpResponse<String> response = get("/customer-service/api/customers/1");
+        HttpResponse<String> response = get("/api/customers/1");
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).contains("Sara");
@@ -90,15 +114,9 @@ class GatewayRoutingTest {
 
     @Test
     void addsTheGatewayResponseHeader() throws Exception {
-        HttpResponse<String> response = get("/customer-service/api/customers");
+        HttpResponse<String> response = get("/api/customers");
 
         assertThat(response.headers().firstValue("X-Served-By")).contains("api-gateway");
-    }
-
-    @Test
-    void servicesAreOnlyReachableThroughTheirServiceName() throws Exception {
-        // The locator builds /{service-name}/** : the bare /api/customers has no route
-        assertThat(get("/api/customers").statusCode()).isEqualTo(404);
     }
 
     @Test

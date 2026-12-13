@@ -1,82 +1,79 @@
 # event-service
 
-> Events catalog: the second business microservice of TicketFlow.
+Booking utilise les routes internes `/internal/events/{eventId}/holds/{holdId}`.
+`PUT` retient la quantité au prix courant jusqu'à l'échéance et `PUT .../pin`
+protège les places pendant la décision de paiement. `DELETE` restitue la même
+retenue de façon idempotente. Ces routes utilisent Eureka directement et ne sont
+pas routées par le gateway. Les retenues ordinaires expirent dans le catalogue.
+
+> Events catalogue and seat inventory of TicketFlow.
 
 ## Concept illustrated
-A second REST service, built exactly like `customer-service`, that **registers itself
-in Eureka** from day one. The point of this step: the service becomes reachable through
-the gateway **without any change in the gateway** (discovery locator).
-
-It also shows a small **life cycle** (state machine) enforced by the domain object:
-`DRAFT -> PUBLISHED -> CLOSED`.
+A second business service with its own database, that owns a **shared resource**:
+the seats of an event. It also plays the role of the *resource owner* that another
+service will call later with OpenFeign (TP4): `reserve` and `release` are internal
+endpoints, not meant for the browser.
 
 ## Overview
 - **Port:** 8082
 - **Database:** H2 in-memory (recreated on every start)
-- **Depends on:** `discovery-server` (8761), only to register itself; the API works without it
+- **Depends on:** Config Server (8888) for its configuration; Eureka is registered when the
+  discovery server is up. Start the infrastructure first (see `infra/docker-compose.yml`).
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/events` | Create an event (201 + Location), always as a `DRAFT` |
-| GET | `/api/events` | Public catalog: **PUBLISHED** events only, ordered by date. Optional `?venue=` filter |
-| GET | `/api/events/{id}` | Get one event, whatever its status |
+| POST | `/api/events` | Create an event in `DRAFT` (201 + Location) |
+| GET | `/api/events` | Public catalogue: `PUBLISHED` events, filtered and paginated |
+| GET | `/api/events/{id}` | Get one event (404 for drafts and archived events) |
 | PUT | `/api/events/{id}` | Update an event |
-| POST | `/api/events/{id}/publish` | `DRAFT -> PUBLISHED` |
-| POST | `/api/events/{id}/close` | `PUBLISHED -> CLOSED` |
+| POST | `/api/events/{id}/publish` | `DRAFT/CLOSED` â†’ `PUBLISHED` |
+| POST | `/api/events/{id}/close` | `PUBLISHED` â†’ `CLOSED` |
+| POST | `/api/events/{id}/archive` | Remove from the catalogue for good |
+| GET | `/api/events/{id}/availability` | Remaining seats |
+| POST | `/api/events/{id}/reserve` | **Internal:** take seats for a booking |
+| POST | `/api/events/{id}/release` | **Internal:** give seats back |
 
-Fields: `title`, `description`, `venue`, `startsAt` (ISO-8601, must be in the future),
-`price` (>= 0), `capacity` (>= 1), `status`.
+Catalogue filters: `?city=`, `?category=`, `?q=` (title or description), `?page=`, `?size=`.
 
-Business rules:
-- A `CLOSED` event cannot be modified.
-- Once `PUBLISHED`, the capacity can grow but never be lowered: seats may already be sold, and the
-  booking service (a later step) owns that count.
-- An invalid transition (publish twice, close a draft...) answers **409**.
+Errors follow RFC 9457 (`ProblemDetail`): 400 validation, 404 not found,
+409 not enough seats / invalid transition.
 
-Errors follow RFC 9457 (`ProblemDetail`): 400 validation, 404 not found, 409 invalid state.
+## Lifecycle
+    DRAFT --publish--> PUBLISHED --close--> CLOSED --archive--> ARCHIVED
+                              \--archive--> ARCHIVED
 
-> There is no security yet: `GET /api/events/{id}` also returns drafts. Access control
-> arrives in `step-10-security`.
+Only `PUBLISHED` events are bookable and visible in the public catalogue.
 
 ## Package layout
     controllers/   REST endpoints
-    service/       business logic
+    service/       business logic (transitions, capacity rules)
     repos/         Spring Data repositories
-    entities/      JPA entity + life cycle rules (Event, EventStatus)
+    entities/      JPA entities
     dto/           request/response records (the API contract)
     exceptions/    domain exceptions and their HTTP mapping
 
-## Service discovery
-The service registers itself in Eureka under the name `event-service`
-(`spring.application.name`). Eureka address: `eureka.client.service-url.defaultZone`,
-overridable with the `EUREKA_URL` environment variable (default `http://localhost:8761/eureka/`).
+## The seat counter
+`totalCapacity` and `reservedCapacity` live in this service. Taking seats goes through
+one atomic statement:
 
-## Central configuration
-The service imports shared configuration from the Config Server
-(`spring.config.import=optional:configserver:...`, default `http://localhost:8888`, `CONFIG_SERVER_URL` in Compose).
-It gets `config-repo/application.yml`; add `config-repo/event-service.yml` for settings specific to it.
-The service still starts without the Config Server (`optional:`).
+    @Modifying
+    @Query("update Event e set e.reservedCapacity = e.reservedCapacity + :quantity, ...")
+
+so two concurrent bookings can never oversell the same event; the capacity check and the
+update happen inside the same row lock. `EventCapacityConcurrencyTest` proves it with
+24 threads on a 10-seat event.
 
 ## Run locally
-Optional: start the registry first (`./mvnw -pl services/discovery-server spring-boot:run`).
-
     ./mvnw -pl services/event-service spring-boot:run
-
-Create, publish and list an event (replace the date by a future one):
 
     curl -i -X POST localhost:8082/api/events \
       -H 'Content-Type: application/json' \
-      -d '{"title":"Gnawa Festival","venue":"Essaouira","startsAt":"2030-06-20T20:00:00Z","price":250.00,"capacity":500}'
+      -d '{"title":"Concert","category":"CONCERT","venue":"Arena","city":"Casablanca",
+           "startsAt":"2026-12-01T20:00:00Z","endsAt":"2026-12-01T23:00:00Z",
+           "totalCapacity":100,"ticketPrice":250.00}'
 
-    curl -i -X POST localhost:8082/api/events/1/publish
-    curl localhost:8082/api/events
-
-## Through the gateway (no gateway change needed)
-With discovery-server, event-service and api-gateway running, wait about 30 s and call:
-
-    curl localhost:8080/event-service/api/events
-
-The gateway discovered `event-service` on its own and created the route `/event-service/**`.
+    curl -X POST localhost:8082/api/events/1/publish
+    curl localhost:8082/api/events/1/availability
 
 ## Run with Docker
     docker compose -f infra/docker-compose.yml up --build event-service
@@ -84,19 +81,17 @@ The gateway discovered `event-service` on its own and created the route `/event-
 ## Run the tests
     ./mvnw -pl services/event-service test
 
-Tests run with `eureka.client.enabled=false`, so no registry is needed.
-
 ## Exercise
-1. Start the three services and open http://localhost:8761. Which names appear? Call
-   `event-service` through the gateway. What did you have to change in the gateway?
-2. Try to lower the capacity of a published event, then to modify a closed one. Which
-   status do you get, and why 409 rather than 400?
-3. Add a `GET /api/events?from=...&to=...` filter on the date, with a test.
+1. Call `POST /api/events/1/reserve` from two terminals at the same time with a
+   quantity bigger than the remaining seats. What happens?
+2. Add a `GET /api/events/{id}/seats` endpoint that returns the remaining seats as a
+   `List<Integer>` of seat numbers.
+3. `reservedCapacity` is only updated through JPQL. Why would saving the entity right
+   after a reservation risk losing a concurrent update?
 
 ## Common pitfalls
-- A new event is a `DRAFT` and does **not** appear in the catalog until it is published.
-- `startsAt` must be a future ISO-8601 instant (`2030-06-20T20:00:00Z`); a past date answers 400.
-- Business rules live in the `Event` entity (`publish()`, `close()`, `update(...)`), not in the
-  controller: they are unit-tested without Spring or a database.
-- An in-memory database is fine for learning but never shared between services:
-  each service owns its data.
+- Exposing the entity would let callers read `reservedCapacity` while a reservation is
+  being written: the API is a record (`EventResponse`), the entity is internal.
+- The catalogue endpoint must filter on `status`, otherwise drafts leak before publication.
+- `@Modifying` queries bypass the persistence context: always re-read the entity after
+  an update, or the response would return stale values.

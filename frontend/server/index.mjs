@@ -76,8 +76,8 @@ function send(res, status, data) {
   res.end(data === undefined ? undefined : JSON.stringify(data));
 }
 
-const upstream = (path, method = 'GET', body, headers) => fetch(gateway + path, {
-  method, redirect: 'manual', signal: AbortSignal.timeout(10000),
+const upstream = (path, method = 'GET', body, headers, timeout = 10000) => fetch(gateway + path, {
+  method, redirect: 'manual', signal: AbortSignal.timeout(timeout),
   headers: { ...(body && { 'Content-Type': 'application/json' }), ...headers },
   body: body ? JSON.stringify(body) : undefined
 });
@@ -203,7 +203,16 @@ async function handle(req, res) {
   if (method === 'POST' && path === '/api/assistant/ask') {
     const { question } = await jsonBody(req);
     if (typeof question !== 'string' || !question.trim() || question.length > 500) fail(400, 'Saisis une question de 500 caractères maximum.');
-    return send(res, 200, { answer: await answer(question, upstream, id => bookingFor(account, id)) });
+    const catalogAssistant = process.env.ASSISTANT_LLM_PROVIDER === 'ollama' ? async question => {
+      try {
+        const result = await upstream('/api/assistant/ask', 'POST', { question }, undefined, 30000);
+        const reply = result.ok ? (await result.json()).answer : null;
+        return typeof reply === 'string' && !/unavailable|indisponible/i.test(reply) ? reply : null;
+      } catch {
+        return null;
+      }
+    } : undefined;
+    return send(res, 200, { answer: await answer(question, upstream, id => bookingFor(account, id), catalogAssistant) });
   }
   if (path === '/api/bookings' && method === 'POST') {
     const body = await jsonBody(req);

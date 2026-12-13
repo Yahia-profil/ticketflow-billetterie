@@ -1,4 +1,4 @@
-# TicketFlow
+# TicketFlow — Plateforme de billetterie événementielle
 
 **TicketFlow est le projet de billetterie en ligne de notre équipe.** Il permet de trouver un événement, de réserver des places, de simuler un paiement et de présenter un billet QR à l’entrée.
 
@@ -12,17 +12,19 @@
 
 ## Lancer la démonstration
 
-Installez Git, Docker Desktop et PowerShell. Démarrez Docker Desktop, puis exécutez les commandes suivantes. La version fonctionnelle de la démo est sur `develop`.
+Installez Git, Docker Desktop et PowerShell. Démarrez Docker Desktop, puis exécutez les commandes suivantes. La version finale de la démo est sur `main`.
 
 ```powershell
-git clone --branch develop https://github.com/Yahia-profil/Micro-Service-Project.git
-cd Micro-Service-Project
+git clone --branch main https://github.com/Yahia-profil/ticketflow-billetterie.git
+cd ticketflow-billetterie
 powershell -ExecutionPolicy Bypass -File infra/start-demo.ps1
 ```
 
-Ouvrez [TicketFlow en local](http://127.0.0.1:4200/). Le premier lancement construit les images, peuple le catalogue et crée le code de réduction `DEMO10`. Les comptes de démo et les scénarios de test sont décrits dans le [guide de démonstration](https://github.com/Yahia-profil/Micro-Service-Project/blob/develop/docs/demo.md). Les paiements et l’envoi des notifications sont simulés dans cet environnement.
+Ouvrez [TicketFlow en local](http://127.0.0.1:4200/). Le premier lancement construit les images, peuple le catalogue et crée le code de réduction `DEMO10`. Les comptes de démo et les scénarios de test sont décrits dans le [guide de démonstration](docs/demo.md). Les paiements et l’envoi des notifications sont simulés dans cet environnement.
 
 ## Architecture et tests
+
+[Vue globale et diagramme de classes](docs/architecture.md)
 
 L’interface Angular utilise un service de session web et Spring Cloud Gateway. Les services Java 21 et Spring Boot utilisent Eureka pour la découverte, Spring Cloud Config pour leur configuration, OpenFeign pour les appels synchrones et Kafka pour les échanges asynchrones. Les services métier utilisent H2, et les comptes de la démo web utilisent SQLite.
 

@@ -39,7 +39,7 @@ class EnabledAssistantControllerTest {
     void shouldAnswerCatalogueQuestionInReadOnlyMode() throws Exception {
         when(readOnlyClient.fetchEventsPage(0, 20)).thenReturn(
                 new EventPageResponse(
-                        List.of(new EventSummary(1L, "Jazz Night", "Casablanca", 45)),
+                        List.of(new EventSummary(1L, "Jazz Night", "Casablanca", 45, null, null, null)),
                         0,
                         20,
                         1L,
@@ -63,7 +63,7 @@ class EnabledAssistantControllerTest {
     void shouldNotExposePrivateBookingDetailsAndStayRestrictedToPublicCatalogue() throws Exception {
         when(readOnlyClient.fetchEventsPage(0, 20)).thenReturn(
                 new EventPageResponse(
-                        List.of(new EventSummary(1L, "Jazz Night", "Casablanca", 45)),
+                        List.of(new EventSummary(1L, "Jazz Night", "Casablanca", 45, null, null, null)),
                         0,
                         20,
                         1L,
@@ -104,7 +104,7 @@ class EnabledAssistantControllerTest {
     void shouldHandleTelegramWebhookMessageInPublicCatalogueMode() throws Exception {
         when(readOnlyClient.fetchEventsPage(0, 20)).thenReturn(
                 new EventPageResponse(
-                        List.of(new EventSummary(2L, "Tech Summit", "Rabat", 100)),
+                        List.of(new EventSummary(2L, "Tech Summit", "Rabat", 100, null, null, null)),
                         0,
                         20,
                         1L,

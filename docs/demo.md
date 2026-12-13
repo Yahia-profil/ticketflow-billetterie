@@ -50,3 +50,23 @@ Les tests envoient deux fois les mêmes enveloppes Kafka aux consommateurs et in
 ```
 
 Le rejeu laisse une seule facture par paiement. Les nombres de réservations, de billets et d'entrées, les revenus et les places vendues restent identiques. Le test reporting vérifie aussi qu'une annulation retire les places du remplissage.
+
+### Assistant avec Spring AI
+
+La démo démarre en mode `stub`. Pour activer les réponses générées localement, démarre Ollama,
+télécharge le modèle `qwen2.5:1.5b`, puis configure les variables avant de lancer le script de démo.
+
+```powershell
+ollama pull qwen2.5:1.5b
+$env:ASSISTANT_LLM_PROVIDER = 'ollama'
+$env:OLLAMA_BASE_URL = 'http://host.docker.internal:11434'
+$env:OLLAMA_MODEL = 'qwen2.5:1.5b'
+powershell -ExecutionPolicy Bypass -File infra/start-demo.ps1
+```
+
+Cette adresse suppose que les conteneurs Docker Desktop peuvent joindre Ollama sur le port 11434
+de la machine hôte. Si Ollama écoute uniquement sur la boucle locale et n'est pas joignable depuis Docker,
+configure son écoute sur une interface accessible au réseau Docker en limitant l'accès à la machine.
+Le modèle aide à répondre aux questions sur le catalogue public. Le statut d'une réservation reste
+vérifié par le serveur de session dans le compte du client. En cas d'indisponibilité du modèle, les
+réponses déterministes de la démo restent disponibles.

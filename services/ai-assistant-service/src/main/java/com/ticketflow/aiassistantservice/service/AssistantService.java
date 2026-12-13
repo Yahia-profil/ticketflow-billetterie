@@ -54,7 +54,7 @@ public class AssistantService {
             }
             return new AskResponse(answer);
         } catch (Exception ex) {
-            log.warn("Assistant error while answering public catalogue question: {}", ex.getMessage());
+            log.warn("Assistant request failed ({})", ex.getClass().getSimpleName());
             return new AskResponse("Assistant is temporarily unavailable.");
         }
     }
@@ -85,7 +85,9 @@ public class AssistantService {
         }
         return events.stream()
                 .map(e -> "Event #" + e.id() + " (" + e.title() + ", city=" + e.city()
-                        + ", availableCapacity=" + e.availableCapacity() + ")")
+                        + ", availableCapacity=" + e.availableCapacity()
+                        + ", category=" + e.category() + ", priceMAD=" + e.ticketPrice()
+                        + ", startsAt=" + e.startsAt() + ")")
                 .collect(Collectors.joining("; "));
     }
 }

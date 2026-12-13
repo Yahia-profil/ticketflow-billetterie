@@ -15,6 +15,7 @@ services:
       DEMO_CLIENT_PASSWORD: ${DEMO_CLIENT_PASSWORD:?Configure the demo client password}
       DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?Configure the demo administrator password}
       ACCOUNT_DATABASE: /data/accounts.sqlite
+      ASSISTANT_LLM_PROVIDER: ${ASSISTANT_LLM_PROVIDER:-stub}
       PRICING_ADMIN_TOKEN: ${PRICING_ADMIN_TOKEN:-}
       TICKETFLOW_EVENT_ADMIN_TOKEN: ${TICKETFLOW_EVENT_ADMIN_TOKEN:-}
     depends_on:
@@ -41,6 +42,9 @@ services:
     ports: !reset []
     environment:
       ASSISTANT_ENABLED: "true"
+      ASSISTANT_LLM_PROVIDER: ${ASSISTANT_LLM_PROVIDER:-stub}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
   notification-service:
     ports: !reset []
     environment:

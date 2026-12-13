@@ -1,8 +1,10 @@
 package com.ticketflow.aiassistantservice.llm;
 
 import org.springframework.stereotype.Component;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 @Component
+@ConditionalOnProperty(name = "assistant.llm.provider", havingValue = "stub", matchIfMissing = true)
 public class StubLlmClient implements LlmClient {
 
     @Override

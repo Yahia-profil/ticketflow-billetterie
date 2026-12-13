@@ -41,7 +41,7 @@ class AssistantPrivacyAndControllerRegressionTest {
     @Test
     void askAndTelegramWebhookShouldRestrictContextToPublicCatalogueOnly() throws Exception {
         EventPageResponse page = new EventPageResponse(
-                List.of(new EventSummary(1L, "Concert Marina", "Casablanca", 30)),
+                List.of(new EventSummary(1L, "Concert Marina", "Casablanca", 30, null, null, null)),
                 0,
                 20,
                 1L,

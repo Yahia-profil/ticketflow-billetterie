@@ -1,7 +1,7 @@
 const normalize = text => text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 const money = new Intl.NumberFormat('fr-MA', { style: 'currency', currency: 'MAD' });
 
-export async function answer(question, upstream, bookingFor) {
+export async function answer(question, upstream, bookingFor, publicAssistant) {
   const text = normalize(question);
   const reference = /(?:reservation|commande)\s*(?:n[°º]|#)?\s*(\d+)/.exec(text)?.[1];
   if (reference) {
@@ -40,6 +40,10 @@ export async function answer(question, upstream, bookingFor) {
   const budget = /(?:moins de|max(?:imum)?|budget(?: de)?)\s*(\d+)/.exec(text)?.[1];
   if (!city && !category && !budget && !named.length && !/evenement|disponib|sortie|catalogue|programme/.test(text)) {
     return 'Je peux chercher une sortie par ville, catégorie ou budget, t’aider à trouver tes billets ou vérifier une réservation. Essaie « Quels concerts à Casablanca ? ».';
+  }
+  if (publicAssistant) {
+    const generated = await publicAssistant(question);
+    if (generated) return generated;
   }
   const candidates = (named.length ? named : events).filter(event =>
     (!city || normalize(event.city) === city) &&
